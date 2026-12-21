@@ -11,14 +11,17 @@ import (
 	"github.com/wiptrax/tomato/internal/auth"
 	"github.com/wiptrax/tomato/internal/health"
 	httpmw "github.com/wiptrax/tomato/internal/http/middleware"
+	"github.com/wiptrax/tomato/internal/orders"
+	"github.com/wiptrax/tomato/internal/payments"
 	"github.com/wiptrax/tomato/internal/response"
 )
 
 type Dependencies struct {
-	DB     *pgxpool.Pool
-	Redis  *redis.Client
-	Logger *zap.Logger
-	Tokens *auth.TokenManager
+	DB                   *pgxpool.Pool
+	Redis                *redis.Client
+	Logger               *zap.Logger
+	Tokens               *auth.TokenManager
+	PaymentWebhookSecret string
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -43,6 +46,13 @@ func NewRouter(deps Dependencies) http.Handler {
 	// Authentication endpoints
 	authHandler := auth.NewHandler(deps.DB, deps.Tokens)
 
+	orderHandler := orders.NewHandler(deps.DB)
+
+	paymentHandler := payments.NewHandler(
+		deps.DB,
+		deps.PaymentWebhookSecret,
+	)
+
 	router.Route("/api", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", authHandler.Register)
@@ -51,6 +61,8 @@ func NewRouter(deps Dependencies) http.Handler {
 
 		// Worker health endpoint
 		r.Get("/worker/health", healthHandler.WorkerHealth)
+
+		r.Post("/payments/webhook", paymentHandler.Webhook)
 
 		// Protected endpoints
 		r.Group(func(r chi.Router) {
@@ -75,6 +87,12 @@ func NewRouter(deps Dependencies) http.Handler {
 						"role":    identity.Role,
 					})
 				})
+
+			r.With(httpmw.RequireRoles(auth.RoleCustomer)).
+				Post("/orders", orderHandler.Create)
+
+			r.Get("/orders/{id}", orderHandler.Get)
+			r.Post("/orders/{id}/status", orderHandler.UpdateStatus)
 		})
 	})
 

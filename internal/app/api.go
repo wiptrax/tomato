@@ -14,10 +14,11 @@ import (
 
 func (a *App) RunAPI(ctx context.Context) error {
 	router := apihttp.NewRouter(apihttp.Dependencies{
-		DB:     a.DB,
-		Redis:  a.Redis,
-		Logger: a.Logger,
-		Tokens: a.tokens,
+		DB:                   a.DB,
+		Redis:                a.Redis,
+		Logger:               a.Logger,
+		Tokens:               a.tokens,
+		PaymentWebhookSecret: a.Config.Security.PaymentWebhookSecret,
 	})
 
 	server := &http.Server{
