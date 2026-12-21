@@ -105,6 +105,12 @@ func NewRouter(deps Dependencies) http.Handler {
 
 			r.With(httpmw.RequireRoles(auth.RoleRider)).
 				Post("/riders/{id}/location", riderHandler.UpdateLocation)
+
+			r.With(httpmw.RequireRoles(auth.RoleRider)).
+				Get("/riders/{id}/offers", riderHandler.ListOffers)
+
+			r.With(httpmw.RequireRoles(auth.RoleRider)).
+				Post("/riders/{id}/offers/{offerId}/accept", riderHandler.AcceptOffer)
 		})
 	})
 

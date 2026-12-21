@@ -43,8 +43,9 @@ type SecurityConfig struct {
 }
 
 type DispatchConfig struct {
-	OfferTimeout time.Duration
-	OfflineAfter time.Duration
+	OfferTimeout   time.Duration
+	OfflineAfter   time.Duration
+	SearchRadiusKM float64
 }
 
 func Load() (*Config, error) {
@@ -74,8 +75,9 @@ func Load() (*Config, error) {
 			EnableEvalEndpoint:   getEnv("ENABLE_EVAL_ENDPOINT", "false") == "true",
 		},
 		Dispatch: DispatchConfig{
-			OfferTimeout: 30 * time.Second,
-			OfflineAfter: 60 * time.Second,
+			OfferTimeout:   30 * time.Second,
+			OfflineAfter:   60 * time.Second,
+			SearchRadiusKM: 5,
 		},
 	}
 

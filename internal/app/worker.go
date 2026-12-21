@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/wiptrax/tomato/internal/dispatch"
 	"github.com/wiptrax/tomato/internal/health"
 
 	"go.uber.org/zap"
@@ -13,18 +14,30 @@ import (
 const (
 	workerHeartbeatInterval = 10 * time.Second
 	workerHeartbeatTTL      = 30 * time.Second
+	dispatchPollInterval    = 250 * time.Millisecond
 )
 
 func (a *App) RunWorker(ctx context.Context) error {
 	a.Logger.Info("background worker started")
 
-	// Publish an initial heartbeat before starting work.
 	if err := a.publishWorkerHeartbeat(ctx); err != nil {
 		return fmt.Errorf("initial worker heartbeat: %w", err)
 	}
 
-	ticker := time.NewTicker(workerHeartbeatInterval)
-	defer ticker.Stop()
+	dispatcher := dispatch.NewService(
+		a.DB,
+		a.Redis,
+		a.Config.Dispatch.OfferTimeout,
+		a.Config.Dispatch.SearchRadiusKM,
+	)
+
+	a.Logger.Info("dispatch engine started")
+
+	heartbeatTicker := time.NewTicker(workerHeartbeatInterval)
+	dispatchTicker := time.NewTicker(dispatchPollInterval)
+
+	defer heartbeatTicker.Stop()
+	defer dispatchTicker.Stop()
 
 	for {
 		select {
@@ -33,7 +46,6 @@ func (a *App) RunWorker(ctx context.Context) error {
 				context.Background(),
 				2*time.Second,
 			)
-			defer cancel()
 
 			if err := a.Redis.Del(
 				cleanupCtx,
@@ -45,10 +57,12 @@ func (a *App) RunWorker(ctx context.Context) error {
 				)
 			}
 
+			cancel()
+
 			a.Logger.Info("background worker shutting down")
 			return nil
 
-		case <-ticker.C:
+		case <-heartbeatTicker.C:
 			if err := a.publishWorkerHeartbeat(ctx); err != nil {
 				a.Logger.Error(
 					"worker heartbeat failed",
@@ -56,13 +70,45 @@ func (a *App) RunWorker(ctx context.Context) error {
 				)
 				return fmt.Errorf("worker heartbeat failed: %w", err)
 			}
+
+		case <-dispatchTicker.C:
+
+			// Process pending READY order events.
+			for {
+				processed, err := dispatcher.ProcessOne(ctx)
+				if err != nil {
+					a.Logger.Error(
+						"dispatch processing failed",
+						zap.Error(err),
+					)
+					break
+				}
+
+				if !processed {
+					break
+				}
+			}
+
+			// Expire timed-out offers and schedule retries.
+			for {
+				expired, err := dispatcher.ExpireOne(ctx)
+				if err != nil {
+					a.Logger.Error(
+						"offer expiry processing failed",
+						zap.Error(err),
+					)
+					break
+				}
+
+				if !expired {
+					break
+				}
+			}
 		}
 	}
 }
 
-func (a *App) publishWorkerHeartbeat(
-	ctx context.Context,
-) error {
+func (a *App) publishWorkerHeartbeat(ctx context.Context) error {
 	return a.Redis.Set(
 		ctx,
 		health.WorkerHeartbeatKey,

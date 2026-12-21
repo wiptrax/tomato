@@ -667,19 +667,23 @@ func (h *Handler) updateOrderStatus(
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO outbox_events (
-			aggregate_type, aggregate_id, event_type, payload
+			aggregate_type,
+			aggregate_id,
+			event_type,
+			payload
 		)
 		VALUES (
 			'order',
-			$1,
+			$1::uuid,
 			'order.status_changed',
 			jsonb_build_object(
-				'order_id', $1,
-				'previous_status', $2,
-				'status', $3
+				'order_id', $1::uuid,
+				'previous_status', $2::text,
+				'status', $3::text
 			)
 		)
 	`, orderID, current, nextStatus)
+
 	if err != nil {
 		return fmt.Errorf("insert order outbox event: %w", err)
 	}
