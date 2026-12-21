@@ -7,24 +7,25 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
+	apihttp "github.com/wiptrax/tomato/internal/http"
+
 	"go.uber.org/zap"
 )
 
 func (a *App) RunAPI(ctx context.Context) error {
-	router := chi.NewRouter()
-
-	router.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok","service":"tomato"}`))
+	router := apihttp.NewRouter(apihttp.Dependencies{
+		DB:     a.DB,
+		Redis:  a.Redis,
+		Logger: a.Logger,
 	})
 
 	server := &http.Server{
 		Addr:              ":" + a.Config.App.Port,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	errCh := make(chan error, 1)
@@ -43,6 +44,7 @@ func (a *App) RunAPI(ctx context.Context) error {
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
+
 		return fmt.Errorf("HTTP server failed: %w", err)
 
 	case <-ctx.Done():
@@ -55,6 +57,7 @@ func (a *App) RunAPI(ctx context.Context) error {
 		defer cancel()
 
 		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
 			return fmt.Errorf("HTTP server shutdown: %w", err)
 		}
 
