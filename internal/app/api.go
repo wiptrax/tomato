@@ -17,6 +17,7 @@ func (a *App) RunAPI(ctx context.Context) error {
 		DB:     a.DB,
 		Redis:  a.Redis,
 		Logger: a.Logger,
+		Tokens: a.tokens,
 	})
 
 	server := &http.Server{

@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/wiptrax/tomato/internal/auth"
 	"github.com/wiptrax/tomato/internal/config"
 	"github.com/wiptrax/tomato/internal/platform/database"
 	"github.com/wiptrax/tomato/internal/platform/logger"
@@ -19,6 +21,7 @@ type App struct {
 	Logger *zap.Logger
 	DB     *pgxpool.Pool
 	Redis  *redis.Client
+	tokens *auth.TokenManager
 }
 
 func New(ctx context.Context, cfg *config.Config) (*App, error) {
@@ -40,11 +43,17 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
+	tkn, err := auth.NewTokenManager(cfg.Security.JWTSecret, 15*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+
 	return &App{
 		Config: cfg,
 		Logger: log,
 		DB:     db,
 		Redis:  rdb,
+		tokens: tkn,
 	}, nil
 }
 
