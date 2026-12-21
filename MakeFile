@@ -1,33 +1,55 @@
-.PHONY: up down restart logs ps clean deps tidy
+.PHONY: up down build rebuild logs ps clean deps tidy api worker all
 
-# Start infrastructure
+# Start everything
 up:
 	docker compose up -d
 
-# Stop containers, preserve volumes
+# Stop application services, preserve databases
+stop-app:
+	docker compose stop api worker
+
+# Stop all containers
 down:
 	docker compose down
 
-# Restart infrastructure
-restart:
-	docker compose restart
+# Build application image
+build:
+	docker compose build
 
-# View logs
+# Rebuild and restart
+rebuild:
+	docker compose up -d --build
+
+# Run API only
+api:
+	docker compose up -d postgres redis
+	go run ./cmd/tomato api
+
+# Run worker only
+worker:
+	docker compose up -d postgres redis
+	go run ./cmd/tomato worker
+
+# Run everything directly
+all:
+	docker compose up -d postgres redis
+	go run ./cmd/tomato all
+
+# Logs
 logs:
 	docker compose logs -f
 
-# Container status
+# Status
 ps:
 	docker compose ps
 
-# Delete containers and persistent data
+# Remove containers and volumes
 clean:
 	docker compose down -v
 
-# Install dependencies
+# Dependencies
 deps:
 	go mod download
 
-# Clean dependency files
 tidy:
 	go mod tidy
