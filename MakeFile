@@ -1,0 +1,33 @@
+.PHONY: up down restart logs ps clean deps tidy
+
+# Start infrastructure
+up:
+	docker compose up -d
+
+# Stop containers, preserve volumes
+down:
+	docker compose down
+
+# Restart infrastructure
+restart:
+	docker compose restart
+
+# View logs
+logs:
+	docker compose logs -f
+
+# Container status
+ps:
+	docker compose ps
+
+# Delete containers and persistent data
+clean:
+	docker compose down -v
+
+# Install dependencies
+deps:
+	go mod download
+
+# Clean dependency files
+tidy:
+	go mod tidy
