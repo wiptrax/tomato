@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +15,7 @@ import (
 	"github.com/wiptrax/tomato/internal/orders"
 	"github.com/wiptrax/tomato/internal/payments"
 	"github.com/wiptrax/tomato/internal/response"
+	"github.com/wiptrax/tomato/internal/riders"
 )
 
 type Dependencies struct {
@@ -22,6 +24,7 @@ type Dependencies struct {
 	Logger               *zap.Logger
 	Tokens               *auth.TokenManager
 	PaymentWebhookSecret string
+	RiderOfflineAfter    time.Duration
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -51,6 +54,12 @@ func NewRouter(deps Dependencies) http.Handler {
 	paymentHandler := payments.NewHandler(
 		deps.DB,
 		deps.PaymentWebhookSecret,
+	)
+
+	riderHandler := riders.NewHandler(
+		deps.DB,
+		deps.Redis,
+		deps.RiderOfflineAfter,
 	)
 
 	router.Route("/api", func(r chi.Router) {
@@ -93,6 +102,9 @@ func NewRouter(deps Dependencies) http.Handler {
 
 			r.Get("/orders/{id}", orderHandler.Get)
 			r.Post("/orders/{id}/status", orderHandler.UpdateStatus)
+
+			r.With(httpmw.RequireRoles(auth.RoleRider)).
+				Post("/riders/{id}/location", riderHandler.UpdateLocation)
 		})
 	})
 

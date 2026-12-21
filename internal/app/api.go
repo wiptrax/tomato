@@ -19,6 +19,7 @@ func (a *App) RunAPI(ctx context.Context) error {
 		Logger:               a.Logger,
 		Tokens:               a.tokens,
 		PaymentWebhookSecret: a.Config.Security.PaymentWebhookSecret,
+		RiderOfflineAfter:    a.Config.Dispatch.OfflineAfter,
 	})
 
 	server := &http.Server{
