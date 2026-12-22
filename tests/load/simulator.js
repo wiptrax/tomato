@@ -7,12 +7,14 @@ import { Counter, Rate } from "k6/metrics";
 const BASE_URL = __ENV.BASE_URL || "http://localhost:8080";
 const PAYMENT_SECRET = __ENV.PAYMENT_WEBHOOK_SECRET;
 const manifest = JSON.parse(open("./manifest.json"));
-const ORDER_COUNT = Number(__ENV.ORDER_COUNT || 200);
+const ORDER_COUNT = Number(__ENV.ORDER_COUNT || 300);
 const RIDER_VUS = Number(__ENV.RIDER_VUS || 100);
 
 const ordersCreated = new Counter("load_orders_created");
 const paymentsSucceeded = new Counter("load_payments_succeeded");
 const ordersReady = new Counter("load_orders_ready");
+const ordersAssigned = new Counter("load_orders_assigned");
+const ordersUnassigned = new Counter("load_orders_unassigned");
 const riderLocations = new Counter("load_rider_locations");
 const offersSeen = new Counter("load_offers_seen");
 const offersAccepted = new Counter("load_offers_accepted");
@@ -28,11 +30,12 @@ export const options = {
             iterations: 1,
             exec: "restaurantFlow",
             startTime: "0s",
+            maxDuration: "120s",
         },
         moving_riders: {
             executor: "constant-vus",
             vus: RIDER_VUS,
-            duration: __ENV.RIDER_DURATION || "180s",
+            duration: __ENV.RIDER_DURATION || "120s",
             exec: "riderFlow",
             startTime: "0s",
         },
@@ -40,6 +43,8 @@ export const options = {
     thresholds: {
         checks: ["rate>0.90"],
         http_req_duration: ["p(95)<3000"],
+        load_orders_ready: [`count==${ORDER_COUNT}`],
+        load_orders_assigned: [`count==${ORDER_COUNT}`],
     },
 };
 
@@ -95,8 +100,8 @@ export function setup() {
         throw new Error("Unexpected manifest counts; expected 20 customers, 5 restaurants and 100 riders");
     }
 
-    if (!Number.isInteger(ORDER_COUNT) || ORDER_COUNT < 1 || ORDER_COUNT > 200) {
-        throw new Error("ORDER_COUNT must be between 1 and 200");
+    if (!Number.isInteger(ORDER_COUNT) || ORDER_COUNT < 1 || ORDER_COUNT > 300) {
+        throw new Error("ORDER_COUNT must be between 1 and 300");
     }
     if (!Number.isInteger(RIDER_VUS) || RIDER_VUS < 1 || RIDER_VUS > 100) {
         throw new Error("RIDER_VUS must be between 1 and 100");
@@ -106,7 +111,7 @@ export function setup() {
     const marker = `load-run:${runID}`;
     const orderRequests = [];
 
-    // Create 200 orders, evenly distributed across customers and restaurants.
+    // Create 300 orders, evenly distributed across customers and restaurants.
     for (let i = 0; i < ORDER_COUNT; i++) {
         const customer = manifest.customers[i % manifest.customers.length];
         const restaurant = manifest.restaurants[i % manifest.restaurants.length];
@@ -158,11 +163,12 @@ export function setup() {
         orders.push({
             id: parsed.id,
             restaurantIndex: i % manifest.restaurants.length,
+            customerToken: manifest.customers[i % manifest.customers.length].token,
         });
         ordersCreated.add(1);
     }
 
-    // Sign and submit 200 payment webhooks.
+    // Sign and submit 300 payment webhooks.
     const paymentRequests = [];
 
     for (let i = 0; i < orders.length; i++) {
@@ -238,30 +244,80 @@ export function setup() {
     };
 }
 
+export function teardown(data) {
+    const auditRequests = data.orders.map((order) => ({
+        method: "GET",
+        url: `${BASE_URL}/api/orders/${order.id}`,
+        params: requestParams(order.customerToken),
+    }));
+
+    const auditResponses = batchRequests(auditRequests);
+
+    for (let i = 0; i < auditResponses.length; i++) {
+        const response = auditResponses[i];
+
+        requireStatus(response, 200, `assignment audit order ${i + 1}`);
+
+        let order;
+        try {
+            order = JSON.parse(response.body);
+        } catch (_) {
+            throw new Error(`Assignment audit order ${i + 1} returned invalid JSON`);
+        }
+
+        if (order.rider_id) {
+            ordersAssigned.add(1);
+        } else {
+            ordersUnassigned.add(1);
+        }
+    }
+
+    console.log(
+        `Assignment audit complete: checked ${data.orders.length} orders.`
+    );
+}
+
 export function restaurantFlow(data) {
-    const restaurantIndex = exec.scenario.iterationInTest % data.manifest.restaurants.length;
+    const restaurantIndex =
+        exec.scenario.iterationInTest % data.manifest.restaurants.length;
     const restaurant = data.manifest.restaurants[restaurantIndex];
 
     const restaurantOrders = data.orders.filter(
         (order) => order.restaurantIndex === restaurantIndex
     );
 
-    for (const order of restaurantOrders) {
-        const accepted = http.post(
-            `${BASE_URL}/api/orders/${order.id}/status`,
-            JSON.stringify({ status: "ACCEPTED" }),
-            requestParams(restaurant.token)
+    const acceptRequests = restaurantOrders.map((order) => ({
+        method: "POST",
+        url: `${BASE_URL}/api/orders/${order.id}/status`,
+        body: JSON.stringify({ status: "ACCEPTED" }),
+        params: requestParams(restaurant.token),
+    }));
+
+    const acceptResponses = batchRequests(acceptRequests);
+
+    for (let i = 0; i < acceptResponses.length; i++) {
+        requireStatus(
+            acceptResponses[i],
+            200,
+            `restaurant ${restaurantIndex + 1} accept order ${i + 1}`
         );
+    }
 
-        requireStatus(accepted, 200, `restaurant ${restaurantIndex + 1} accept`);
+    const readyRequests = restaurantOrders.map((order) => ({
+        method: "POST",
+        url: `${BASE_URL}/api/orders/${order.id}/status`,
+        body: JSON.stringify({ status: "READY" }),
+        params: requestParams(restaurant.token),
+    }));
 
-        const ready = http.post(
-            `${BASE_URL}/api/orders/${order.id}/status`,
-            JSON.stringify({ status: "READY" }),
-            requestParams(restaurant.token)
+    const readyResponses = batchRequests(readyRequests);
+
+    for (let i = 0; i < readyResponses.length; i++) {
+        requireStatus(
+            readyResponses[i],
+            200,
+            `restaurant ${restaurantIndex + 1} ready order ${i + 1}`
         );
-
-        requireStatus(ready, 200, `restaurant ${restaurantIndex + 1} ready`);
         ordersReady.add(1);
     }
 }
@@ -310,7 +366,7 @@ export function riderFlow(data) {
                 const offer = offers[0];
 
                 const accepted = http.post(
-                    `${BASE_URL}/api/riders/${rider.id}/offers/${offer.id}/accept`,
+                    `${BASE_URL}/api/riders/${rider.id}/offers/${offer.offer_id}/accept`,
                     null,
                     requestParams(rider.token)
                 );
