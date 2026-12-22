@@ -16,6 +16,7 @@ import (
 	"github.com/wiptrax/tomato/internal/payments"
 	"github.com/wiptrax/tomato/internal/response"
 	"github.com/wiptrax/tomato/internal/riders"
+	"github.com/wiptrax/tomato/internal/tracking"
 )
 
 type Dependencies struct {
@@ -49,7 +50,9 @@ func NewRouter(deps Dependencies) http.Handler {
 	// Authentication endpoints
 	authHandler := auth.NewHandler(deps.DB, deps.Tokens)
 
-	orderHandler := orders.NewHandler(deps.DB)
+	orderHandler := orders.NewHandler(deps.DB, deps.Redis)
+
+	trackingHandler := tracking.NewHandler(deps.DB, deps.Redis)
 
 	paymentHandler := payments.NewHandler(
 		deps.DB,
@@ -111,6 +114,8 @@ func NewRouter(deps Dependencies) http.Handler {
 
 			r.With(httpmw.RequireRoles(auth.RoleRider)).
 				Post("/riders/{id}/offers/{offerId}/accept", riderHandler.AcceptOffer)
+
+			r.Get("/orders/{id}/track", trackingHandler.Track)
 		})
 	})
 

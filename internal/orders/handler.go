@@ -17,18 +17,24 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/redis/go-redis/v9"
+	
 	"github.com/wiptrax/tomato/internal/auth"
 	"github.com/wiptrax/tomato/internal/http/middleware"
 	"github.com/wiptrax/tomato/internal/response"
+	"github.com/wiptrax/tomato/internal/tracking"
 )
 
 type Handler struct {
-	db *pgxpool.Pool
+	db    *pgxpool.Pool
+	redis *redis.Client
 }
 
-func NewHandler(db *pgxpool.Pool) *Handler {
-	return &Handler{db: db}
+func NewHandler(db *pgxpool.Pool, rdb *redis.Client) *Handler {
+	return &Handler{
+		db: db,
+		redis: rdb,
+	}
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -691,6 +697,12 @@ func (h *Handler) updateOrderStatus(
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit status transaction: %w", err)
 	}
+
+	_ = tracking.Publish(ctx, h.redis, orderID, "order.status", map[string]any{
+		"order_id":        orderID,
+		"previous_status": current,
+		"status":          nextStatus,
+	})
 
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/wiptrax/tomato/internal/auth"
 	"github.com/wiptrax/tomato/internal/response"
+	"github.com/wiptrax/tomato/internal/tracking"
 )
 
 const riderLocationsKey = "tomato:riders:locations"
@@ -195,6 +196,32 @@ func (h *Handler) UpdateLocation(w http.ResponseWriter, r *http.Request) {
 		).Err()
 	}
 
+	// Notify every active order assigned to this rider.
+	rows, err := h.db.Query(r.Context(), `
+		SELECT id
+		FROM orders
+		WHERE rider_id = $1
+		AND status IN ('READY', 'PICKED_UP')
+	`, riderID)
+
+	if err == nil {
+		defer rows.Close()
+
+		for rows.Next() {
+			var orderID uuid.UUID
+			if err := rows.Scan(&orderID); err != nil {
+				break
+			}
+
+			_ = tracking.Publish(r.Context(), h.redis, orderID, "rider.location", map[string]any{
+				"rider_id":   riderID,
+				"latitude":   latitude,
+				"longitude":  longitude,
+				"recorded_at": time.Now().UTC(),
+			})
+		}
+	}
+
 	if err != nil {
 		response.Error(
 			w,
@@ -362,6 +389,11 @@ func (h *Handler) AcceptOffer(w http.ResponseWriter, r *http.Request) {
 				response.ErrInternalServer, "Could not expire offer", requestID)
 			return
 		}
+
+		_ = tracking.Publish(r.Context(), h.redis, orderID, "rider.assigned", map[string]any{
+			"order_id": orderID,
+			"rider_id": riderID,
+		})
 
 		response.Error(w, http.StatusConflict, "OFFER_EXPIRED",
 			"This offer has expired", requestID)
