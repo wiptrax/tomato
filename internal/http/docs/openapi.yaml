@@ -1,0 +1,422 @@
+openapi: 3.0.3
+
+info:
+  title: Tomato API
+  version: 1.0.0
+  description: |
+    Tomato food delivery backend API.
+    Supports customer orders, restaurant order processing,
+    rider dispatch, live order tracking and payment webhooks.
+
+servers:
+  - url: /
+    description: Current server
+
+tags:
+  - name: Authentication
+  - name: Orders
+  - name: Riders
+  - name: Payments
+  - name: Tracking
+  - name: Support
+  - name: Worker
+
+paths:
+  /api/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: Customer registered and access token issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Invalid registration data
+        "409":
+          description: Account may already exist
+
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Log in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: Access token issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid email or password
+
+  /api/auth/me:
+    get:
+      tags: [Authentication]
+      security:
+        - bearerAuth: []
+      summary: Get the authenticated customer identity
+      responses:
+        "200":
+          description: Authenticated user identity
+        "401":
+          description: Authentication required
+        "403":
+          description: Customer role required
+
+  /api/orders:
+    post:
+      tags: [Orders]
+      security:
+        - bearerAuth: []
+      summary: Create an order
+      description: Requires a customer access token and an Idempotency-Key header.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [restaurant_id, items, delivery_address]
+              properties:
+                restaurant_id:
+                  type: string
+                  format: uuid
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    properties:
+                      menu_item_id:
+                        type: string
+                        format: uuid
+                      quantity:
+                        type: integer
+                        minimum: 1
+                        maximum: 99
+                delivery_address:
+                  type: object
+                delivery_latitude:
+                  type: number
+                  minimum: -90
+                  maximum: 90
+                delivery_longitude:
+                  type: number
+                  minimum: -180
+                  maximum: 180
+                notes:
+                  type: string
+      responses:
+        "201":
+          description: Order created
+        "200":
+          description: Existing idempotent response returned
+        "400":
+          description: Invalid request
+        "403":
+          description: Customer role required
+        "409":
+          description: Idempotency conflict or unavailable menu item/restaurant
+
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      security:
+        - bearerAuth: []
+      summary: Get an order
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Order details
+        "404":
+          description: Order not found
+
+  /api/orders/{id}/status:
+    post:
+      tags: [Orders]
+      security:
+        - bearerAuth: []
+      summary: Update an order status
+      description: |
+        Applies a permitted order-state transition.
+        Restaurant and rider permissions depend on the transition.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Order status update request
+              additionalProperties: true
+      responses:
+        "200":
+          description: Order status updated
+        "400":
+          description: Invalid status transition or request
+        "403":
+          description: Role or ownership restriction
+        "404":
+          description: Order not found
+
+  /api/riders/{id}/location:
+    post:
+      tags: [Riders]
+      security:
+        - bearerAuth: []
+      summary: Update rider location
+      description: Rider location update; the rider must be authenticated as the matching rider.
+      parameters:
+        - $ref: "#/components/parameters/RiderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Location update payload
+              additionalProperties: true
+      responses:
+        "200":
+          description: Location updated
+        "400":
+          description: Invalid coordinates
+        "403":
+          description: Rider identity mismatch
+
+  /api/riders/{id}/offers:
+    get:
+      tags: [Riders]
+      security:
+        - bearerAuth: []
+      summary: List rider dispatch offers
+      parameters:
+        - $ref: "#/components/parameters/RiderId"
+      responses:
+        "200":
+          description: Rider offers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  offers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        order_id:
+                          type: string
+                          format: uuid
+                        offered_at:
+                          type: string
+                          format: date-time
+                        expires_at:
+                          type: string
+                          format: date-time
+        "403":
+          description: Rider identity mismatch
+
+  /api/riders/{id}/offers/{offerId}/accept:
+    post:
+      tags: [Riders]
+      security:
+        - bearerAuth: []
+      summary: Accept a dispatch offer
+      parameters:
+        - $ref: "#/components/parameters/RiderId"
+        - name: offerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Offer accepted
+        "403":
+          description: Rider identity mismatch
+        "409":
+          description: Offer expired or cannot be accepted
+
+  /api/orders/{id}/track:
+    get:
+      tags: [Tracking]
+      security:
+        - bearerAuth: []
+      summary: Stream order tracking events
+      description: Server-Sent Events stream. Keep the connection open to receive updates.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Order not found
+
+  /api/payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Receive a payment provider webhook
+      description: |
+        The webhook signature is sent in X-Signature as
+        t=<unix timestamp>,v1=<hex HMAC-SHA256>.
+        The HMAC is calculated over "<timestamp>.<raw request body>"
+        using the configured payment webhook secret.
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, type, data]
+              properties:
+                id:
+                  type: string
+                type:
+                  type: string
+                  example: payment.succeeded
+                data:
+                  type: object
+                  required: [order_id, amount]
+                  properties:
+                    order_id:
+                      type: string
+                      format: uuid
+                    amount:
+                      type: integer
+      responses:
+        "200":
+          description: Webhook processed or previously processed
+        "400":
+          description: Invalid webhook payload
+        "401":
+          description: Invalid webhook signature
+
+  /api/support/ask:
+    post:
+      tags: [Support]
+      security:
+        - bearerAuth: []
+      summary: Ask customer support
+      description: Customer support response grounded in available order data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Support question request
+              additionalProperties: true
+      responses:
+        "200":
+          description: Support response
+        "403":
+          description: Customer role required
+
+  /api/worker/health:
+    get:
+      tags: [Worker]
+      summary: Get worker health
+      responses:
+        "200":
+          description: Worker health status
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    OrderId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    RiderId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    AuthResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [customer, restaurant, rider, admin]
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_at:
+          type: string
+          format: date-time

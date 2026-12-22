@@ -41,6 +41,8 @@ func NewRouter(deps Dependencies) http.Handler {
 	router.Use(httpmw.Recovery(deps.Logger))
 	router.Use(httpmw.Logging(deps.Logger))
 
+	registerDocsRoutes(router)
+
 	// Health endpoints
 	healthHandler := health.NewHandler(
 		deps.DB,
