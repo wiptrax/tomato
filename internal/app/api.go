@@ -24,6 +24,7 @@ func (a *App) RunAPI(ctx context.Context) error {
 		GroqModel:            a.Config.AI.Model,
 		GroqBaseURL:          a.Config.AI.BaseURL,
 		GroqTimeout:          a.Config.AI.Timeout,
+		EnableEvalEndpoint:   a.Config.Security.EnableEvalEndpoint,
 	})
 
 	server := &http.Server{

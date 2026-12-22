@@ -20,8 +20,101 @@ tags:
   - name: Tracking
   - name: Support
   - name: Worker
+  - name: Evaluator
 
 paths:
+  /api/eval/actors:
+    post:
+      tags: [Evaluator]
+      summary: Create evaluator test actors
+      description: |
+        Creates test riders, restaurants and customers.
+        This endpoint is registered only when ENABLE_EVAL_ENDPOINT=true.
+        No authentication is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [riders, restaurants, customers, near]
+              properties:
+                riders:
+                  type: integer
+                  minimum: 0
+                restaurants:
+                  type: integer
+                  minimum: 0
+                customers:
+                  type: integer
+                  minimum: 0
+                near:
+                  type: object
+                  required: [lat, lng]
+                  properties:
+                    lat:
+                      type: number
+                      minimum: -90
+                      maximum: 90
+                    lng:
+                      type: number
+                      minimum: -180
+                      maximum: 180
+                rider_capacity:
+                  type: integer
+                  minimum: 1
+                  default: 1
+      responses:
+        "201":
+          description: Evaluator actors created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [riders, restaurants, customers]
+                properties:
+                  riders:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, token, capacity]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        token:
+                          type: string
+                        capacity:
+                          type: integer
+                  restaurants:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, token]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        token:
+                          type: string
+                  customers:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, token]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        token:
+                          type: string
+        "400":
+          description: Invalid actor request
+        "500":
+          description: Actor creation failed
+        "503":
+          description: Rider location initialization failed
+
   /api/auth/register:
     post:
       tags: [Authentication]
@@ -248,7 +341,7 @@ paths:
                     items:
                       type: object
                       properties:
-                        id:
+                        offer_id:
                           type: string
                           format: uuid
                         order_id:

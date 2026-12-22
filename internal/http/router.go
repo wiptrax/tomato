@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/wiptrax/tomato/internal/auth"
+	"github.com/wiptrax/tomato/internal/eval"
 	"github.com/wiptrax/tomato/internal/health"
 	httpmw "github.com/wiptrax/tomato/internal/http/middleware"
 	"github.com/wiptrax/tomato/internal/orders"
@@ -31,6 +32,7 @@ type Dependencies struct {
 	GroqModel            string
 	GroqBaseURL          string
 	GroqTimeout          time.Duration
+	EnableEvalEndpoint   bool
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -56,6 +58,13 @@ func NewRouter(deps Dependencies) http.Handler {
 
 	// Authentication endpoints
 	authHandler := auth.NewHandler(deps.DB, deps.Tokens)
+
+	evalHandler := eval.NewHandler(
+		deps.DB,
+		deps.Redis,
+		deps.Tokens,
+		deps.RiderOfflineAfter,
+	)
 
 	orderHandler := orders.NewHandler(deps.DB, deps.Redis)
 
@@ -89,6 +98,10 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Get("/worker/health", healthHandler.WorkerHealth)
 
 		r.Post("/payments/webhook", paymentHandler.Webhook)
+
+		if deps.EnableEvalEndpoint {
+			r.Post("/eval/actors", evalHandler.CreateActors)
+		}
 
 		// Protected endpoints
 		r.Group(func(r chi.Router) {

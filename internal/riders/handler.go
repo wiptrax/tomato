@@ -242,7 +242,7 @@ func (h *Handler) UpdateLocation(w http.ResponseWriter, r *http.Request) {
 }
 
 type OfferResponse struct {
-	ID        uuid.UUID `json:"id"`
+	ID        uuid.UUID `json:"offer_id"`
 	OrderID   uuid.UUID `json:"order_id"`
 	OfferedAt time.Time `json:"offered_at"`
 	ExpiresAt time.Time `json:"expires_at"`
