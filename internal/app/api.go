@@ -20,6 +20,10 @@ func (a *App) RunAPI(ctx context.Context) error {
 		Tokens:               a.tokens,
 		PaymentWebhookSecret: a.Config.Security.PaymentWebhookSecret,
 		RiderOfflineAfter:    a.Config.Dispatch.OfflineAfter,
+		GroqAPIKey:           a.Config.AI.APIKey,
+		GroqModel:            a.Config.AI.Model,
+		GroqBaseURL:          a.Config.AI.BaseURL,
+		GroqTimeout:          a.Config.AI.Timeout,
 	})
 
 	server := &http.Server{

@@ -16,6 +16,7 @@ import (
 	"github.com/wiptrax/tomato/internal/payments"
 	"github.com/wiptrax/tomato/internal/response"
 	"github.com/wiptrax/tomato/internal/riders"
+	"github.com/wiptrax/tomato/internal/support"
 	"github.com/wiptrax/tomato/internal/tracking"
 )
 
@@ -26,6 +27,10 @@ type Dependencies struct {
 	Tokens               *auth.TokenManager
 	PaymentWebhookSecret string
 	RiderOfflineAfter    time.Duration
+	GroqAPIKey           string
+	GroqModel            string
+	GroqBaseURL          string
+	GroqTimeout          time.Duration
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -64,6 +69,13 @@ func NewRouter(deps Dependencies) http.Handler {
 		deps.Redis,
 		deps.RiderOfflineAfter,
 	)
+
+	supportHandler := support.NewHandler(deps.DB, support.GroqConfig{
+		APIKey:  deps.GroqAPIKey,
+		Model:   deps.GroqModel,
+		BaseURL: deps.GroqBaseURL,
+		Timeout: deps.GroqTimeout,
+	})
 
 	router.Route("/api", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
@@ -116,6 +128,9 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/riders/{id}/offers/{offerId}/accept", riderHandler.AcceptOffer)
 
 			r.Get("/orders/{id}/track", trackingHandler.Track)
+
+			r.With(httpmw.RequireRoles(auth.RoleCustomer)).
+				Post("/support/ask", supportHandler.Ask)
 		})
 	})
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -133,6 +134,15 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("search nearby riders: %w", err)
 	}
 
+	log.Printf(
+		"DISPATCH DEBUG: order=%s restaurant=(%.6f,%.6f) radius=%.2f candidates=%d",
+		orderID,
+		*latitude,
+		*longitude,
+		s.radiusKM,
+		len(locations),
+	)
+
 	for _, location := range locations {
 		riderID, err := uuid.Parse(location.Name)
 		if err != nil {
@@ -145,6 +155,13 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("check rider online status: %w", err)
 		}
+
+		log.Printf(
+			"DISPATCH DEBUG: rider=%s online_key_exists=%d",
+			riderID,
+			online,
+		)
+
 		if online == 0 {
 			continue
 		}
@@ -162,6 +179,10 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		`, riderID).Scan(&lockedID)
 
 		if errors.Is(err, pgx.ErrNoRows) {
+			log.Printf(
+				"DISPATCH DEBUG: skipping rider=%s reason=inactive_or_missing",
+				riderID,
+			)
 			continue
 		}
 		if err != nil {
@@ -206,7 +227,19 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("count rider workload: %w", err)
 		}
 
+		log.Printf(
+			"DISPATCH DEBUG: order=%s rider=%s capacity=%d occupied=%d",
+			orderID,
+			riderID,
+			capacity,
+			occupied,
+		)
+
 		if occupied >= capacity {
+			log.Printf(
+				"DISPATCH DEBUG: skipping rider=%s reason=capacity_full",
+				riderID,
+			)
 			continue
 		}
 
@@ -222,6 +255,12 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 
 		if err == nil {
 			if existingStatus != "EXPIRED" && existingStatus != "REJECTED" {
+				log.Printf(
+					"DISPATCH DEBUG: skipping order=%s rider=%s reason=existing_offer status=%s",
+					orderID,
+					riderID,
+					existingStatus,
+				)
 				continue
 			}
 
@@ -263,10 +302,26 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("complete dispatch event: %w", err)
 		}
 
-		return true, tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return false, fmt.Errorf("commit dispatch offer: %w", err)
+		}
+
+		log.Printf(
+			"DISPATCH DEBUG: SUCCESS offer created/reactivated order=%s rider=%s",
+			orderID,
+			riderID,
+		)
+
+		return true, nil
 	}
 
 	// No eligible rider yet. Keep the event pending for another attempt.
+	log.Printf(
+		"DISPATCH DEBUG: no eligible rider order=%s candidates=%d",
+		orderID,
+		len(locations),
+	)
+
 	_, err = tx.Exec(ctx, `
 		UPDATE outbox_events
 		SET available_at = NOW() + INTERVAL '10 seconds',

@@ -214,9 +214,9 @@ func (h *Handler) UpdateLocation(w http.ResponseWriter, r *http.Request) {
 			}
 
 			_ = tracking.Publish(r.Context(), h.redis, orderID, "rider.location", map[string]any{
-				"rider_id":   riderID,
-				"latitude":   latitude,
-				"longitude":  longitude,
+				"rider_id":    riderID,
+				"latitude":    latitude,
+				"longitude":   longitude,
 				"recorded_at": time.Now().UTC(),
 			})
 		}

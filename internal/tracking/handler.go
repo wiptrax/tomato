@@ -35,6 +35,7 @@ type snapshot struct {
 	Longitude     *float64   `json:"longitude,omitempty"`
 	LocationAt    *time.Time `json:"location_at,omitempty"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+	ETA           ETA        `json:"eta"`
 }
 
 func (h *Handler) Track(w http.ResponseWriter, r *http.Request) {
@@ -54,28 +55,31 @@ func (h *Handler) Track(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var deliveryLatitude, deliveryLongitude *float64
 	var current snapshot
 
 	err = h.db.QueryRow(r.Context(), `
-SELECT
-o.id,
-o.status,
-o.payment_status,
-o.rider_id,
-r.last_latitude,
-r.last_longitude,
-r.last_location_at,
-o.updated_at
-FROM orders o
-LEFT JOIN riders r ON r.user_id = o.rider_id
-WHERE o.id = $1
-  AND (
-o.customer_id = $2
-OR o.restaurant_id = $2
-OR o.rider_id = $2
-OR $3 = 'admin'
-  )
-`, orderID, identity.UserID, string(identity.Role)).Scan(
+		SELECT
+		o.id,
+		o.status,
+		o.payment_status,
+		o.rider_id,
+		r.last_latitude,
+		r.last_longitude,
+		r.last_location_at,
+		o.delivery_latitude,
+		o.delivery_longitude,
+		o.updated_at
+		FROM orders o
+		LEFT JOIN riders r ON r.user_id = o.rider_id
+		WHERE o.id = $1
+		AND (
+		o.customer_id = $2
+		OR o.restaurant_id = $2
+		OR o.rider_id = $2
+		OR $3 = 'admin'
+		)
+	`, orderID, identity.UserID, string(identity.Role)).Scan(
 		&current.OrderID,
 		&current.Status,
 		&current.PaymentStatus,
@@ -83,6 +87,8 @@ OR $3 = 'admin'
 		&current.Latitude,
 		&current.Longitude,
 		&current.LocationAt,
+		&deliveryLatitude,
+		&deliveryLongitude,
 		&current.UpdatedAt,
 	)
 
@@ -96,6 +102,16 @@ OR $3 = 'admin'
 			response.ErrInternalServer, "Could not retrieve tracking information", requestID)
 		return
 	}
+
+	current.ETA = CalculateETA(
+		current.Status,
+		current.Latitude,
+		current.Longitude,
+		deliveryLatitude,
+		deliveryLongitude,
+		current.LocationAt,
+		time.Now().UTC(),
+	)
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {

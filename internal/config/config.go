@@ -16,6 +16,7 @@ type Config struct {
 	Redis    RedisConfig
 	Security SecurityConfig
 	Dispatch DispatchConfig
+	AI       AIConfig
 }
 
 type AppConfig struct {
@@ -48,6 +49,13 @@ type DispatchConfig struct {
 	SearchRadiusKM float64
 }
 
+type AIConfig struct {
+	APIKey  string
+	Model   string
+	BaseURL string
+	Timeout time.Duration
+}
+
 func Load() (*Config, error) {
 	// Local .env is optional. Deployment environments
 	// should provide variables directly.
@@ -78,6 +86,12 @@ func Load() (*Config, error) {
 			OfferTimeout:   30 * time.Second,
 			OfflineAfter:   60 * time.Second,
 			SearchRadiusKM: 5,
+		},
+		AI: AIConfig{
+			APIKey:  os.Getenv("GROQ_API_KEY"),
+			Model:   getEnv("GROQ_MODEL", "openai/gpt-oss-20b"),
+			BaseURL: getEnv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+			Timeout: 12 * time.Second,
 		},
 	}
 

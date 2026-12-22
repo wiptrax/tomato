@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
-	
+
 	"github.com/wiptrax/tomato/internal/auth"
 	"github.com/wiptrax/tomato/internal/http/middleware"
 	"github.com/wiptrax/tomato/internal/response"
@@ -32,7 +32,7 @@ type Handler struct {
 
 func NewHandler(db *pgxpool.Pool, rdb *redis.Client) *Handler {
 	return &Handler{
-		db: db,
+		db:    db,
 		redis: rdb,
 	}
 }
@@ -152,6 +152,26 @@ func validateRequest(req *CreateOrderRequest) error {
 
 	if len(req.Notes) > 1000 {
 		return errors.New("notes cannot exceed 1000 characters")
+	}
+
+	if (req.DeliveryLatitude == nil) != (req.DeliveryLongitude == nil) {
+		return errors.New("delivery_latitude and delivery_longitude must be provided together")
+	}
+
+	if req.DeliveryLatitude != nil {
+		if math.IsNaN(*req.DeliveryLatitude) ||
+			math.IsInf(*req.DeliveryLatitude, 0) ||
+			*req.DeliveryLatitude < -90 ||
+			*req.DeliveryLatitude > 90 {
+			return errors.New("delivery_latitude must be between -90 and 90")
+		}
+
+		if math.IsNaN(*req.DeliveryLongitude) ||
+			math.IsInf(*req.DeliveryLongitude, 0) ||
+			*req.DeliveryLongitude < -180 ||
+			*req.DeliveryLongitude > 180 {
+			return errors.New("delivery_longitude must be between -180 and 180")
+		}
 	}
 
 	return nil
@@ -312,9 +332,11 @@ func (h *Handler) createOrder(
 			delivery_fee,
 			total_amount,
 			delivery_address,
-			notes
+			notes,
+			delivery_latitude,
+			delivery_longitude
 		)
-		VALUES ($1, $2, 'PLACED', 'PENDING', 'INR', $3, $4, $5, $6, $7)
+		VALUES ($1, $2, 'PLACED', 'PENDING', 'INR', $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id
 	`,
 		customerID,
@@ -324,6 +346,8 @@ func (h *Handler) createOrder(
 		total,
 		req.DeliveryAddress,
 		nullableNotes(req.Notes),
+		req.DeliveryLatitude,
+		req.DeliveryLongitude,
 	).Scan(&orderID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("insert order: %w", err)

@@ -8,10 +8,12 @@ import (
 )
 
 type CreateOrderRequest struct {
-	RestaurantID    uuid.UUID        `json:"restaurant_id"`
-	Items           []OrderItemInput `json:"items"`
-	DeliveryAddress json.RawMessage  `json:"delivery_address"`
-	Notes           string           `json:"notes"`
+	RestaurantID      uuid.UUID        `json:"restaurant_id"`
+	Items             []OrderItemInput `json:"items"`
+	DeliveryAddress   json.RawMessage  `json:"delivery_address"`
+	DeliveryLatitude  *float64         `json:"delivery_latitude"`
+	DeliveryLongitude *float64         `json:"delivery_longitude"`
+	Notes             string           `json:"notes"`
 }
 
 type OrderItemInput struct {
