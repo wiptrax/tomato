@@ -208,10 +208,6 @@ func (h *Handler) processSucceeded(
 		return err
 	}
 
-	if event.Data.Amount != totalAmount {
-		return ErrAmountMismatch
-	}
-
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("marshal payment event: %w", err)
@@ -260,13 +256,17 @@ func (h *Handler) processSucceeded(
 		}
 
 		if existingEvent.Data.Amount != event.Data.Amount {
-			return errors.New("payment event ID reused with different amount")
+			return ErrEventConflict
 		}
 
 		if err := tx.Commit(ctx); err != nil {
 			return fmt.Errorf("commit duplicate event: %w", err)
 		}
 		return nil
+	}
+
+	if event.Data.Amount != totalAmount {
+		return ErrAmountMismatch
 	}
 
 	var paymentID uuid.UUID

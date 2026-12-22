@@ -438,9 +438,15 @@ paths:
         "200":
           description: Webhook processed or previously processed
         "400":
-          description: Invalid webhook payload
+          description: Invalid webhook payload or request body
         "401":
           description: Invalid webhook signature
+        "404":
+          description: Order not found
+        "409":
+          description: Payment amount mismatch or conflicting event ID
+        "500":
+          description: Internal payment processing failure
 
   /api/support/ask:
     post:
