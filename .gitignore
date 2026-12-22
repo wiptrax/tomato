@@ -40,3 +40,6 @@ go.work.sum
 
 # Temporary
 tmp/
+
+# Load-test data (contains authentication tokens)
+tests/load/manifest*.json
