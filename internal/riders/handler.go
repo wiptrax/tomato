@@ -378,22 +378,64 @@ func (h *Handler) AcceptOffer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !expiresAt.After(time.Now()) {
-		_, _ = tx.Exec(ctx, `
-			UPDATE dispatch_offers
-			SET status = 'EXPIRED', responded_at = NOW()
-			WHERE id = $1 AND status = 'OFFERED'
-		`, offerID)
+		_, err = tx.Exec(ctx, `
+		UPDATE dispatch_offers
+		SET status = 'EXPIRED', responded_at = NOW()
+		WHERE id = $1 AND status = 'OFFERED'
+	`, offerID)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError,
+				response.ErrInternalServer, "Could not expire offer", requestID)
+			return
+		}
+
+		// Lock the order and determine whether another dispatch attempt is needed.
+		var shouldRetry bool
+		err = tx.QueryRow(ctx, `
+		SELECT status = 'READY' AND rider_id IS NULL
+		FROM orders
+		WHERE id = $1
+		FOR UPDATE
+	`, orderID).Scan(&shouldRetry)
+
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError,
+				response.ErrInternalServer, "Could not check order for dispatch retry", requestID)
+			return
+		}
+
+		if shouldRetry {
+			_, err = tx.Exec(ctx, `
+			INSERT INTO outbox_events (
+				aggregate_type,
+				aggregate_id,
+				event_type,
+				payload
+			)
+			VALUES (
+				'order',
+				$1::uuid,
+				'order.status_changed',
+				jsonb_build_object(
+					'order_id', $1::uuid,
+					'previous_status', 'READY',
+					'status', 'READY'
+				)
+			)
+		`, orderID)
+
+			if err != nil {
+				response.Error(w, http.StatusInternalServerError,
+					response.ErrInternalServer, "Could not schedule dispatch retry", requestID)
+				return
+			}
+		}
 
 		if err := tx.Commit(ctx); err != nil {
 			response.Error(w, http.StatusInternalServerError,
 				response.ErrInternalServer, "Could not expire offer", requestID)
 			return
 		}
-
-		_ = tracking.Publish(r.Context(), h.redis, orderID, "rider.assigned", map[string]any{
-			"order_id": orderID,
-			"rider_id": riderID,
-		})
 
 		response.Error(w, http.StatusConflict, "OFFER_EXPIRED",
 			"This offer has expired", requestID)
@@ -477,18 +519,25 @@ func (h *Handler) AcceptOffer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Assign the order and accept the offer atomically.
-	_, err = tx.Exec(ctx, `
-		UPDATE orders
-		SET rider_id = $2,
-		    assigned_at = NOW(),
-		    updated_at = NOW()
-		WHERE id = $1
-		  AND status = 'READY'
-		  AND rider_id IS NULL
-	`, orderID, riderID)
+	result, err := tx.Exec(ctx, `
+			UPDATE orders
+			SET rider_id = $2,
+				assigned_at = NOW(),
+				updated_at = NOW()
+			WHERE id = $1
+			AND status = 'READY'
+			AND rider_id IS NULL
+		`, orderID, riderID)
+
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError,
 			response.ErrInternalServer, "Could not assign order", requestID)
+		return
+	}
+
+	if result.RowsAffected() != 1 {
+		response.Error(w, http.StatusConflict, "ORDER_UNAVAILABLE",
+			"Order is no longer available for assignment", requestID)
 		return
 	}
 
