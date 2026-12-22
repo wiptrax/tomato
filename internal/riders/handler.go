@@ -178,7 +178,7 @@ func (h *Handler) UpdateLocation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update Redis GEO and refresh the rider's online heartbeat.
-	err = h.redis.GeoAdd(
+	if err := h.redis.GeoAdd(
 		r.Context(),
 		riderLocationsKey,
 		&redis.GeoLocation{
@@ -186,43 +186,86 @@ func (h *Handler) UpdateLocation(w http.ResponseWriter, r *http.Request) {
 			Longitude: longitude,
 			Latitude:  latitude,
 		},
-	).Err()
-	if err == nil {
-		err = h.redis.Set(
-			r.Context(),
-			"tomato:rider:online:"+riderID.String(),
-			time.Now().Unix(),
-			h.offlineAfter,
-		).Err()
+	).Err(); err != nil {
+		response.Error(
+			w,
+			http.StatusServiceUnavailable,
+			response.ErrUnavailable,
+			"Location service temporarily unavailable",
+			requestID,
+		)
+		return
+	}
+
+	if err := h.redis.Set(
+		r.Context(),
+		"tomato:rider:online:"+riderID.String(),
+		time.Now().Unix(),
+		h.offlineAfter,
+	).Err(); err != nil {
+		response.Error(
+			w,
+			http.StatusServiceUnavailable,
+			response.ErrUnavailable,
+			"Location service temporarily unavailable",
+			requestID,
+		)
+		return
 	}
 
 	// Notify every active order assigned to this rider.
 	rows, err := h.db.Query(r.Context(), `
-		SELECT id
-		FROM orders
-		WHERE rider_id = $1
-		AND status IN ('READY', 'PICKED_UP')
-	`, riderID)
+			SELECT id
+			FROM orders
+			WHERE rider_id = $1
+			AND status IN ('READY', 'PICKED_UP')
+		`, riderID)
+	if err != nil {
+		response.Error(
+			w,
+			http.StatusServiceUnavailable,
+			response.ErrUnavailable,
+			"Location service temporarily unavailable",
+			requestID,
+		)
+		return
+	}
 
-	if err == nil {
+	var publishFailed bool
+
+	func() {
 		defer rows.Close()
 
 		for rows.Next() {
 			var orderID uuid.UUID
 			if err := rows.Scan(&orderID); err != nil {
-				break
+				publishFailed = true
+				return
 			}
 
-			_ = tracking.Publish(r.Context(), h.redis, orderID, "rider.location", map[string]any{
-				"rider_id":    riderID,
-				"latitude":    latitude,
-				"longitude":   longitude,
-				"recorded_at": time.Now().UTC(),
-			})
+			if err := tracking.Publish(
+				r.Context(),
+				h.redis,
+				orderID,
+				"rider.location",
+				map[string]any{
+					"rider_id":    riderID,
+					"latitude":    latitude,
+					"longitude":   longitude,
+					"recorded_at": time.Now().UTC(),
+				},
+			); err != nil {
+				publishFailed = true
+				return
+			}
 		}
-	}
 
-	if err != nil {
+		if rows.Err() != nil {
+			publishFailed = true
+		}
+	}()
+
+	if publishFailed {
 		response.Error(
 			w,
 			http.StatusServiceUnavailable,
