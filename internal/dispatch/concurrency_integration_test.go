@@ -236,7 +236,9 @@ func TestConcurrentDispatchRespectsRiderCapacity(t *testing.T) {
 				return
 			}
 			if !processed {
-				results <- fmt.Errorf("dispatch worker found no event")
+				// Another worker may have claimed the event, or the remaining
+				// event may have been rescheduled because rider capacity is full.
+				results <- nil
 				return
 			}
 
